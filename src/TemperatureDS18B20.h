@@ -1,0 +1,64 @@
+#ifndef TEMPERATURE_DS18B20_H
+#define TEMPERATURE_DS18B20_H
+
+#include <TemperatureBase.h>
+#include "TemperatureDS18B20Bus.h"
+
+// Logical sensor, borrowing a shared bus. Construct the bus first and keep
+// it alive until all sensors are destroyed. Never destroy during callbacks.
+class TemperatureDS18B20 final : public TemperatureBase {
+ public:
+  // Address is copied. Null selects the lowest readable valid DS18B20 ROM.
+  // Null logger inherits the bus logger. Name/calibration tables are borrowed.
+  // Resolution: 0 preserves hardware; 9..12 requests volatile configuration.
+  explicit TemperatureDS18B20(TemperatureDS18B20Bus& bus,
+                             const uint8_t* address = nullptr,
+                             ILogger* logger = nullptr,
+                             const char* name = nullptr,
+                             uint8_t resolution_bits = 0);
+  ~TemperatureDS18B20() override;
+
+  // Initializes this sensor, or all registered sensors on first bus use.
+  bool Begin() override;
+  // Advances the shared bus, including all its other initialized sensors.
+  void Update(uint32_t now_ms) override;
+
+  bool GetAddress(uint8_t address_out[8]) const;
+  const uint8_t* GetAddress() const;
+  bool GetActiveAddress(uint8_t address_out[8]) const {
+    return GetAddress(address_out);
+  }
+  bool IsReady() const { return bus_ && ready_; }
+  uint8_t GetEffectiveResolution() const { return effective_resolution_; }
+  uint16_t GetDeviceCount() const;
+  uint16_t GetConversionWaitMs() const;
+  bool IsConversionPending() const;
+  void SetBusDiagnostics(bool enabled);
+
+ private:
+  friend class TemperatureDS18B20Bus;
+  enum class Fault : uint8_t {
+    None, InvalidAddress, MissingSelected, Resolution, ReadFailed,
+    InvalidTemperature, ValidationRejected, BusFault, DetachedBus
+  };
+  void ResetBinding();
+  uint8_t RequestedResolution() const;
+  bool AcceptTemperature(float temperature, uint32_t sampled_at_ms);
+  void Fail(Status status, Fault fault, const char* reason);
+
+  TemperatureDS18B20Bus* bus_;
+  TemperatureDS18B20* next_;
+  const bool has_configured_address_;
+  const uint8_t resolution_bits_;
+  uint8_t configured_address_[8];
+  uint8_t selected_address_[8];
+  uint8_t effective_resolution_;
+  uint8_t warned_resolution_;
+  Fault last_fault_;
+  bool started_;
+  bool has_selected_address_;
+  bool ready_;
+  bool cycle_member_;
+};
+
+#endif  // TEMPERATURE_DS18B20_H
