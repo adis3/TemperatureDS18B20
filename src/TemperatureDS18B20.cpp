@@ -4,15 +4,23 @@
 #include <stdio.h>
 #include <string.h>
 
+namespace {
+constexpr uint32_t kMaxSampleIntervalS = UINT32_MAX / 1000UL;
+}
+
 TemperatureDS18B20::TemperatureDS18B20(
     TemperatureDS18B20Bus& bus, const uint8_t* address, ILogger* logger,
-    const char* name, uint8_t resolution_bits)
+    const char* name, uint8_t resolution_bits, uint32_t sample_interval_s)
     : TemperatureBase(logger ? logger : bus.logger_, name),
       bus_(&bus), next_(nullptr), has_configured_address_(address != nullptr),
-      resolution_bits_(resolution_bits), configured_address_{},
+      resolution_bits_(resolution_bits),
+      sample_interval_s_(sample_interval_s > kMaxSampleIntervalS ?
+                         kMaxSampleIntervalS : sample_interval_s),
+      sample_interval_clamped_(sample_interval_s > kMaxSampleIntervalS),
+      last_request_ms_(0), configured_address_{},
       selected_address_{}, effective_resolution_(0), warned_resolution_(0),
       last_fault_(Fault::None), started_(false), has_selected_address_(false),
-      ready_(false), cycle_member_(false) {
+      ready_(false), request_started_(false), due_(false), cycle_member_(false) {
   if (address) memcpy(configured_address_, address, 8);
   bus.Register(*this);
 }
@@ -25,10 +33,14 @@ void TemperatureDS18B20::ResetBinding() {
   started_ = true;
   has_selected_address_ = false;
   ready_ = false;
+  request_started_ = false;
+  due_ = false;
   cycle_member_ = false;
   effective_resolution_ = 0;
   warned_resolution_ = 0;
   last_fault_ = Fault::None;
+  if (sample_interval_clamped_)
+    Log(LogLevel::Warning, "Sample interval exceeds 4294967 seconds; clamped to the millis clock range");
   memset(selected_address_, 0, sizeof(selected_address_));
   if (resolution_bits_ != 0 && (resolution_bits_ < 9 || resolution_bits_ > 12)) {
     Log(LogLevel::Warning, "Invalid DS18B20 resolution; using 12 bits");

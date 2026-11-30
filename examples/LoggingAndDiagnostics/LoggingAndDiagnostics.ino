@@ -26,17 +26,16 @@ void setup() {
   Serial.begin(115200);
   // Construct after Serial begins: TemperatureBase construction also logs.
   static SerialLogger logger(Serial, LogLevel::Debug);
-  // The final manager argument is the sample interval in seconds.
-  static TemperatureDS18B20Bus sharedBus(kOneWirePin, &logger, "Room bus", 1);
-  // Inherits the bus logger; requests 9-bit resolution for its selected ROM.
-  static TemperatureDS18B20 sensor(sharedBus, nullptr, nullptr, "Room", 9);
-  // static TemperatureDS18B20 sensor(sharedBus, kAddress, nullptr, "Room", 9); // Use instead of the declaration above.
+  static TemperatureDS18B20Bus sharedBus(kOneWirePin, &logger, "Room bus");
+  // Inherits the bus logger; 9-bit resolution and a 5-second sample interval.
+  static TemperatureDS18B20 sensor(sharedBus, nullptr, nullptr, "Room", 9, 5);
+  // static TemperatureDS18B20 sensor(sharedBus, kAddress, nullptr, "Room", 9, 5); // Use instead of the declaration above.
   bus = &sharedBus;
   bus->SetBusDiagnostics(true);  // false suppresses raw readings; inventory warnings remain.
   if (!bus->Begin()) Serial.println(F("No ready sensor; the bus will retry automatically"));
 }
 
 void loop() {
-  bus->Update(millis());  // One shared conversion and publication to all sensors.
+  bus->Update(millis());  // Services all sensors, publishing those that are due.
   delay(1);
 }

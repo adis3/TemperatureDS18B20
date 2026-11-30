@@ -15,8 +15,8 @@ constexpr uint8_t kOneWirePin = 2;  // Arduino Mega
 #endif
 // const uint8_t kAddress[8] = {0x28, 0xFF, 0x12, 0x34, 0x56, 0x78, 0x90, 0x8A}; // Fake ROM; replace all eight bytes with your sensor's address.
 
-TemperatureDS18B20Bus bus(kOneWirePin);  // Default sample interval: 1 second.
-TemperatureDS18B20 sensor(bus);
+TemperatureDS18B20Bus bus(kOneWirePin);
+TemperatureDS18B20 sensor(bus);  // Default sample interval: 1 second.
 // TemperatureDS18B20 sensor(bus, kAddress); // Use instead of the declaration above.
 bool subscribed = false;
 
@@ -42,6 +42,6 @@ void setup() {
 
 void loop() {
   if (!subscribed) return;
-  bus.Update(millis());  // One call updates every sensor registered on this bus.
+  bus.Update(millis());  // One call services every sensor registered on this bus.
   delay(1);             // Allows ESP background tasks to run.
 }

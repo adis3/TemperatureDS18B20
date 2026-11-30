@@ -74,8 +74,8 @@ bool pasteableRomLogs() {
     const std::string selected = "{0x28, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x29}";
     const std::string other = "{0x28, 0xFF, 0x0B, 0xEB, 0x70, 0x14, 0x04, 0xBC}";
     Logger logger;
-    TemperatureDS18B20Bus bus(8, &logger, "Room bus", 0);
-    TemperatureDS18B20 sensor(bus, nullptr, nullptr, "Room");
+    TemperatureDS18B20Bus bus(8, &logger, "Room bus");
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, "Room", 0, 0);
     CHECK(bus.Begin());
     CHECK(logger.has(LogLevel::Info, "DS18B20 bound ROM=" + selected));
     CHECK(logger.has(LogLevel::Warning, "Allocated DS18B20 ROM=" + selected + " sensor objects=1"));
@@ -120,8 +120,8 @@ bool allocationAwareDiagnostics() {
   physical.devices = {device(1, 9, 25), device(2, 9, 27)};
   const auto second_rom = physical.devices[1].rom;
   Logger logger;
-  TemperatureDS18B20Bus bus(8, &logger, "Room bus", 0);
-  TemperatureDS18B20 automatic(bus, nullptr, nullptr, "Room");
+  TemperatureDS18B20Bus bus(8, &logger, "Room bus");
+  TemperatureDS18B20 automatic(bus, nullptr, nullptr, "Room", 0, 0);
   const char* summary = "2 physical DS18B20(s), 1 sensor object(s); tracked: 1 allocated, 1 unallocated";
   CHECK(bus.Begin());
   CHECK(logger.has(LogLevel::Warning, summary));
@@ -137,7 +137,8 @@ bool allocationAwareDiagnostics() {
   CHECK(automatic.GetState().status == Status::Ok);
 
   // Fully allocate the bus: the same physical reading messages return to Debug.
-  std::unique_ptr<TemperatureDS18B20> second(new TemperatureDS18B20(bus, second_rom.data()));
+  std::unique_ptr<TemperatureDS18B20> second(
+      new TemperatureDS18B20(bus, second_rom.data(), nullptr, nullptr, 0, 0));
   logger.events.clear();
   CHECK(second->Begin());
   CHECK(logger.has(LogLevel::Info,
@@ -176,7 +177,7 @@ bool allocationAwareDiagnostics() {
 
   // Explicit objects follow the same rule, including three physical/two objects.
   alias.reset();
-  second.reset(new TemperatureDS18B20(bus, second_rom.data()));
+  second.reset(new TemperatureDS18B20(bus, second_rom.data(), nullptr, nullptr, 0, 0));
   CHECK(second->Begin());
   physical.devices.push_back(device(3, 9, 30));
   logger.events.clear();
@@ -211,7 +212,7 @@ bool namedOwnerDiagnostics() {
   const std::string rom = "{0x28, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x29}";
   const std::string long_name(60, 'L'), boundary_name(50, 'B');
   Logger logger;
-  TemperatureDS18B20Bus bus(8, &logger, "Room bus", 0);
+  TemperatureDS18B20Bus bus(8, &logger, "Room bus");
   TemperatureDS18B20 room(bus, selected_rom.data(), nullptr, "Room");
   TemperatureDS18B20 long_alias(bus, selected_rom.data(), nullptr, long_name.c_str());
   TemperatureDS18B20 boundary_alias(bus, selected_rom.data(), nullptr, boundary_name.c_str());
@@ -404,9 +405,9 @@ bool aliasCalibrationAndResolution() {
   auto& physical = mock::at(2);
   physical.devices = {device(1, 9, 10)};
   Logger logger;
-  TemperatureDS18B20Bus bus(2, &logger, nullptr, 0);
-  TemperatureDS18B20 first(bus, nullptr, nullptr, "first", 9);
-  TemperatureDS18B20 second(bus, nullptr, nullptr, "second", 12);
+  TemperatureDS18B20Bus bus(2, &logger);
+  TemperatureDS18B20 first(bus, nullptr, nullptr, "first", 9, 0);
+  TemperatureDS18B20 second(bus, nullptr, nullptr, "second", 12, 0);
   const TemperatureBase::CalibrationPoint first_table[] = {{10, 12}};
   const TemperatureBase::CalibrationPoint second_table[] = {{10, 15}};
   CHECK(first.SetCalibration(first_table));
@@ -614,8 +615,8 @@ bool physicalValidation() {
   reset();
   auto& physical = mock::at(2);
   physical.devices = {device(1)};
-  TemperatureDS18B20Bus bus(2, nullptr, nullptr, 0);
-  TemperatureDS18B20 sensor(bus);
+  TemperatureDS18B20Bus bus(2);
+  TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 0, 0);
   CHECK(bus.Begin());
   const float accepted[] = {-55, 125, 85};
   for (float value : accepted) {
@@ -649,8 +650,9 @@ bool reentryAndZeroInterval() {
   auto& physical = mock::at(2);
   physical.devices = {device(1)};
   Logger logger;
-  TemperatureDS18B20Bus bus(2, &logger, nullptr, 0);
-  TemperatureDS18B20 first(bus), second(bus);
+  TemperatureDS18B20Bus bus(2, &logger);
+  TemperatureDS18B20 first(bus, nullptr, nullptr, nullptr, 0, 0);
+  TemperatureDS18B20 second(bus, nullptr, nullptr, nullptr, 0, 0);
   Reentry context = {&first, 0, true};
   CHECK(first.OnUpdate(recursiveCallback, &context));
   logger.reenter = &bus;
@@ -699,13 +701,137 @@ bool registrationAndDestruction() {
   return true;
 }
 
+bool independentSensorIntervals() {
+  reset();
+  auto& physical = mock::at(2);
+  physical.devices = {device(1, 9, 10), device(2, 9, 20)};
+  const auto a = physical.devices[0].rom, b = physical.devices[1].rom;
+  TemperatureDS18B20Bus bus(2);
+  bus.SetBusDiagnostics(false);
+  TemperatureDS18B20 fast(bus, a.data(), nullptr, "fast", 0, 1);
+  TemperatureDS18B20 slow(bus, b.data(), nullptr, "slow", 0, 3);
+  TemperatureDS18B20 alias(bus, a.data(), nullptr, "alias", 0, 3);
+  unsigned fast_calls = 0, slow_calls = 0, alias_calls = 0;
+  CHECK(fast.OnUpdate(countCallback, &fast_calls));
+  CHECK(slow.OnUpdate(countCallback, &slow_calls));
+  CHECK(alias.OnUpdate(countCallback, &alias_calls));
+  CHECK(bus.Begin());
+  update(bus, 0);
+  finish(bus);
+  CHECK(physical.commands == 1 && physical.reads == 2);
+  CHECK(fast_calls == 1 && slow_calls == 1 && alias_calls == 1);
+  physical.devices[0].temperature = 11;
+  physical.devices[1].temperature = 21;
+  update(bus, 999);
+  CHECK(physical.commands == 1);
+  update(bus, 1000);
+  finish(bus);
+  CHECK(physical.commands == 2 && physical.reads == 3);
+  CHECK(fast_calls == 2 && slow_calls == 1 && alias_calls == 1);
+  CHECK(fast.GetState().reading.temperatureC == 11);
+  CHECK(slow.GetState().reading.temperatureC == 20);
+  CHECK(alias.GetState().reading.temperatureC == 10);
+  update(bus, 2000);
+  finish(bus);
+  CHECK(physical.commands == 3 && physical.reads == 4);
+  update(bus, 3000);
+  finish(bus);
+  CHECK(physical.commands == 4 && physical.reads == 6);
+  CHECK(fast_calls == 4 && slow_calls == 2 && alias_calls == 2);
+  CHECK(slow.GetState().reading.temperatureC == 21);
+  CHECK(alias.GetState().reading.temperatureC == 11);
+  return true;
+}
+
+bool continuousAndSlowSensor() {
+  reset();
+  auto& physical = mock::at(2);
+  physical.devices = {device(1, 9), device(2, 9)};
+  const auto a = physical.devices[0].rom, b = physical.devices[1].rom;
+  TemperatureDS18B20Bus bus(2);
+  bus.SetBusDiagnostics(false);
+  TemperatureDS18B20 fast(bus, a.data(), nullptr, nullptr, 0, 0);
+  TemperatureDS18B20 slow(bus, b.data(), nullptr, nullptr, 0, 3);
+  unsigned fast_calls = 0, slow_calls = 0;
+  CHECK(fast.OnUpdate(countCallback, &fast_calls));
+  CHECK(slow.OnUpdate(countCallback, &slow_calls));
+  CHECK(bus.Begin());
+  update(bus, 0);
+  finish(bus);
+  startNext(bus);
+  finish(bus);
+  startNext(bus);
+  finish(bus);
+  CHECK(fast_calls == 3 && slow_calls == 1);
+  CHECK(physical.commands == 3 && physical.reads == 4);
+  update(bus, 3000);
+  finish(bus);
+  CHECK(fast_calls == 4 && slow_calls == 2);
+  CHECK(physical.commands == 4 && physical.reads == 6);
+  return true;
+}
+
+bool dueDuringConversion() {
+  reset();
+  auto& physical = mock::at(2);
+  physical.devices = {device(1, 12, 10), device(2, 12, 20)};
+  const auto a = physical.devices[0].rom, b = physical.devices[1].rom;
+  TemperatureDS18B20Bus bus(2);
+  bus.SetBusDiagnostics(false);
+  TemperatureDS18B20 first(bus, a.data(), nullptr, nullptr, 0, 1);
+  CHECK(bus.Begin());
+  update(bus, 0);
+  finish(bus);
+  TemperatureDS18B20 second(bus, b.data(), nullptr, nullptr, 0, 1);
+  CHECK(second.Begin());
+  update(bus, 800);
+  CHECK(bus.IsConversionPending());
+  update(bus, 1000);  // First becomes due while second is converting.
+  CHECK(first.IsConversionPending());
+  update(bus, 1552);
+  CHECK(second.GetState().hasReading && physical.commands == 2);
+  update(bus, 1553);
+  CHECK(physical.commands == 3);
+  finish(bus);
+  CHECK(first.GetState().reading.temperatureC == 10);
+
+  return true;
+}
+
+bool independentRetries() {
+  reset();
+  auto& physical = mock::at(2);
+  const auto missing = device(2, 9, 25).rom;
+  physical.devices = {device(1, 9)};
+  TemperatureDS18B20Bus bus(2);
+  bus.SetBusDiagnostics(false);
+  TemperatureDS18B20 fast(bus, physical.devices[0].rom.data(), nullptr, nullptr, 0, 1);
+  TemperatureDS18B20 slow(bus, missing.data(), nullptr, nullptr, 0, 3);
+  CHECK(bus.Begin());
+  update(bus, 0);
+  finish(bus);
+  CHECK(!slow.GetState().hasReading);
+  physical.devices.push_back(device(2, 9, 25));
+  update(bus, 1000);
+  finish(bus);
+  CHECK(!slow.GetState().hasReading);
+  update(bus, 2000);
+  finish(bus);
+  CHECK(!slow.GetState().hasReading);
+  update(bus, 3000);
+  finish(bus);
+  CHECK(slow.GetState().status == Status::Ok);
+  CHECK(slow.GetState().reading.temperatureC == 25);
+  return true;
+}
+
 bool secondsSamplingInterval() {
   reset();
   {
     auto& physical = mock::at(2);
     physical.devices = {device(1)};
-    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 2);  // Whole seconds.
-    TemperatureDS18B20 sensor(bus);
+    TemperatureDS18B20Bus bus(2);
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 0, 2);  // Whole seconds.
     CHECK(bus.Begin());
     update(bus, 0);
     finish(bus);  // Conversion time is included in the two-second period.
@@ -726,8 +852,8 @@ bool secondsSamplingInterval() {
     physical.devices = {device(1, 9)};
     Logger logger;
     // Without a clamp, converting this seconds value to ms would overflow.
-    TemperatureDS18B20Bus bus(2, &logger, nullptr, UINT32_MAX);
-    TemperatureDS18B20 sensor(bus);
+    TemperatureDS18B20Bus bus(2, &logger);
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 0, UINT32_MAX);
     CHECK(bus.Begin());
     CHECK(logger.count(LogLevel::Warning, "Sample interval") == 1);
     update(bus, 0);
@@ -744,8 +870,8 @@ bool secondsSamplingInterval() {
     auto& physical = mock::at(2);
     physical.devices = {device(1, 9)};
     Logger logger;
-    TemperatureDS18B20Bus bus(2, &logger, nullptr, UINT32_MAX / 1000UL);
-    TemperatureDS18B20 sensor(bus);
+    TemperatureDS18B20Bus bus(2, &logger);
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 0, UINT32_MAX / 1000UL);
     CHECK(bus.Begin());
     CHECK(logger.count(LogLevel::Warning, "Sample interval") == 0);
     update(bus, 0);
@@ -769,6 +895,10 @@ int main() {
     {"topology warnings and conversion inventory snapshot", topologyWarningsAndSnapshot},
     {"shared raw cache, independent calibration and resolution", aliasCalibrationAndResolution},
     {"four resolution wait boundaries", resolutionBoundaries},
+    {"independent sensor intervals and aliases", independentSensorIntervals},
+    {"continuous and slower sensor intervals", continuousAndSlowSensor},
+    {"sensor becoming due during another conversion", dueDuringConversion},
+    {"independent retries after a missing sensor returns", independentRetries},
     {"whole-second sampling and overflow clamp", secondsSamplingInterval},
     {"post-command clock and rollover", preparationClockAndRollover},
     {"independent buses and duplicate-pin detection", independentBusesAndDuplicatePin},
@@ -782,6 +912,6 @@ int main() {
     if (!test.run()) return 1;
     std::printf("PASS: %s\n", test.name);
   }
-  std::printf("All 18 test groups passed (real TemperatureBase, mocked physical buses).\n");
+  std::printf("All 22 test groups passed (real TemperatureBase, mocked physical buses).\n");
   return 0;
 }

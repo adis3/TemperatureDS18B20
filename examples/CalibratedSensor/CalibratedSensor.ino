@@ -16,8 +16,8 @@ constexpr uint8_t kOneWirePin = 2;
 const TemperatureBase::CalibrationPoint kCalibration[] = {
     {0.5f, 0.0f}, {100.5f, 100.0f}
 };
-TemperatureDS18B20Bus bus(kOneWirePin);  // Default sample interval: 1 second.
-TemperatureDS18B20 sensor(bus);
+TemperatureDS18B20Bus bus(kOneWirePin);
+TemperatureDS18B20 sensor(bus);  // Default sample interval: 1 second.
 // TemperatureDS18B20 sensor(bus, kAddress); // Use instead of the declaration above.
 TemperatureBase& input = sensor;  // Thermostat-compatible polymorphism.
 bool configured = false;
