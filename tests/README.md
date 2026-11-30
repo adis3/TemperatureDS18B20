@@ -20,7 +20,7 @@ g++ -std=c++11 -Wall -Wextra -Werror -Itests/mocks -Isrc \
 ./build/host/driver_tests
 ```
 
-Twenty-two groups cover two explicit-address objects without peer warnings,
+Twenty-three groups cover two explicit-address objects without peer warnings,
 automatic selection and copied ROM/family/CRC validation, empty-bus and partial
 failure recovery, fixed identity and targeted Begin, sorted topology changes,
 the pending conversion inventory snapshot, shared read caching and independent
@@ -28,7 +28,8 @@ calibration, duplicate-ROM resolution arbitration, wait boundaries, post-command
 timing, rollover, independent buses, duplicate-pin rejection, read/CRC/presence
 failure, power/capacity/configuration errors, physical limits, callback/logger
 reentry, repeated zero-interval updates, whole-second scheduling/overflow limits,
-independent sensor intervals, aliases and retry scheduling, a sensor becoming
+independent sensor intervals, the application's five- and fifteen-second intervals
+and multiple callbacks for unchanged readings, aliases and retry scheduling, a sensor becoming
 due during a conversion, registration/destruction behavior, and exact pasteable eight-byte ROM logs
 (including leading zeroes, full error reasons, raw-reading suffixes and unselected
 addresses). Allocation tests cover one automatic object on a two-sensor bus,

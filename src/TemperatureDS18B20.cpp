@@ -10,6 +10,11 @@ constexpr uint32_t kMaxSampleIntervalS = UINT32_MAX / 1000UL;
 
 TemperatureDS18B20::TemperatureDS18B20(
     TemperatureDS18B20Bus& bus, const uint8_t* address, ILogger* logger,
+    const char* name, uint32_t sample_interval_s)
+    : TemperatureDS18B20(bus, address, logger, name, 0, sample_interval_s) {}
+
+TemperatureDS18B20::TemperatureDS18B20(
+    TemperatureDS18B20Bus& bus, const uint8_t* address, ILogger* logger,
     const char* name, uint8_t resolution_bits, uint32_t sample_interval_s)
     : TemperatureBase(logger ? logger : bus.logger_, name),
       bus_(&bus), next_(nullptr), has_configured_address_(address != nullptr),

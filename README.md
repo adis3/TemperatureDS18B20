@@ -45,8 +45,8 @@ TemperatureDS18B20 boiler(bus, boilerAddress);
 For two specific physical sensors, pass a distinct actual ROM to each object:
 
 ```cpp
-TemperatureDS18B20 first(bus, firstAddress, nullptr, "Room", 0, 5);
-TemperatureDS18B20 second(bus, secondAddress, nullptr, "Boiler", 0, 30);
+TemperatureDS18B20 first(bus, firstAddress, nullptr, "Room", 5);
+TemperatureDS18B20 second(bus, secondAddress, nullptr, "Boiler", 30);
 ```
 
 The final argument sets each sensor's sample interval in seconds (5 and 30 here).
@@ -68,8 +68,12 @@ TemperatureDS18B20Bus(uint8_t pin, ILogger* logger = nullptr,
 TemperatureDS18B20(TemperatureDS18B20Bus& bus,
                   const uint8_t* address = nullptr,
                   ILogger* logger = nullptr, const char* name = nullptr,
-                  uint8_t resolution_bits = 0,
                   uint32_t sample_interval_s = 1);
+
+// Specify both resolution and interval when overriding hardware resolution:
+TemperatureDS18B20(TemperatureDS18B20Bus& bus, const uint8_t* address,
+                  ILogger* logger, const char* name, uint8_t resolution_bits,
+                  uint32_t sample_interval_s);
 ```
 
 Without an address, selection filters for family 0x28, valid ROM CRC and readable
@@ -274,7 +278,12 @@ Each example keeps two commented alternatives: a fake kAddress immediately after
 the pin definition block, and a sensor constructor using it. Replace the ROM and
 replace the active sensor declaration before enabling the addressed alternative.
 
-The sensor constructor now owns the sample interval. Move the fourth bus
+The five-argument constructor now interprets its final argument as the sample
+interval in seconds. Existing calls that used that argument for resolution must
+add an explicit interval: `sensor(bus, address, logger, name, 9, 1)` keeps a
+9-bit resolution and one-second interval. Six-argument calls are unchanged.
+
+The sensor constructor owns the sample interval. Move the fourth bus
 argument to the sixth argument of each sensor that used that bus:
 
 ```cpp
