@@ -1,4 +1,16 @@
-# Version 3.0.0 validation
+# Validation history
+
+## Per-sensor sampling intervals (2026-11-30)
+
+All three examples compile for Arduino Mega 2560 and ESP32 Dev Module with the
+installed dependencies. The 22 host regression groups pass with Zig C++ 0.17.1,
+`-std=c++11 -Wall -Wextra -Werror`, the real TemperatureBase implementation and
+mocked buses. Physical hardware and electrical timing were not tested.
+
+The results in the following section are historical: they predate the move to
+per-sensor sampling intervals and do not validate the current source.
+
+## Version 3.0.0
 
 Date: 2026-11-15.
 

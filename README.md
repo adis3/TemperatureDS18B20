@@ -31,8 +31,8 @@ Smaller AVR boards and ESP8266 have not been validated.
 ```cpp
 #include <TemperatureDS18B20.h>
 
-// Pin, optional logger/name, shared sample interval in seconds:
-TemperatureDS18B20Bus bus(4, nullptr, "Heating bus", 1);
+// Pin and optional logger/name:
+TemperatureDS18B20Bus bus(4, nullptr, "Heating bus");
 
 // Automatic: selects the lowest readable valid DS18B20 ROM on this bus:
 TemperatureDS18B20 room(bus);
@@ -45,10 +45,11 @@ TemperatureDS18B20 boiler(bus, boilerAddress);
 For two specific physical sensors, pass a distinct actual ROM to each object:
 
 ```cpp
-TemperatureDS18B20 first(bus, firstAddress);
-TemperatureDS18B20 second(bus, secondAddress);
+TemperatureDS18B20 first(bus, firstAddress, nullptr, "Room", 0, 5);
+TemperatureDS18B20 second(bus, secondAddress, nullptr, "Boiler", 0, 30);
 ```
 
+The final argument sets each sensor's sample interval in seconds (5 and 30 here).
 The two address arrays above represent your own eight-byte ROMs. The fake address
 in the previous snippet demonstrates syntax and does not identify your hardware.
 
@@ -62,13 +63,13 @@ remain alive. A null sensor logger inherits the manager's logger.
 
 ```cpp
 TemperatureDS18B20Bus(uint8_t pin, ILogger* logger = nullptr,
-                    const char* name = nullptr,
-                    uint32_t sample_interval_s = 1);
+                    const char* name = nullptr);
 
 TemperatureDS18B20(TemperatureDS18B20Bus& bus,
                   const uint8_t* address = nullptr,
                   ILogger* logger = nullptr, const char* name = nullptr,
-                  uint8_t resolution_bits = 0);
+                  uint8_t resolution_bits = 0,
+                  uint32_t sample_interval_s = 1);
 ```
 
 Without an address, selection filters for family 0x28, valid ROM CRC and readable
@@ -87,7 +88,7 @@ void setup() {
   if (!bus.Begin()) Serial.println("No ready sensor; acquisition will retry");
 }
 void loop() {
-  bus.Update(millis());  // Publishes every registered, initialized sensor.
+  bus.Update(millis());  // Services every registered, initialized sensor.
 }
 ```
 
@@ -100,7 +101,7 @@ initialization errors. The complete examples check those return values.
 - sensor.Begin initializes only that sensor when the bus is already initialized;
   on first use it initializes the bus and all registered sensors.
 - Failed hardware discovery leaves the transport initialized, so Update retries
-  automatically at the bus interval. A duplicate-pin manager must be removed and
+  automatically at each sensor's interval. A duplicate-pin manager must be removed and
   Begin called again. Begin during an active conversion or reentrant callback
   returns false without modifying that conversion.
 - Construct/register sensors before Begin. A newly constructed object on an
@@ -112,9 +113,12 @@ initialization errors. The complete examples check those return values.
   readings persist. Following successful reinitialization, wait for a fresh
   callback/timestamp before treating old data as newly acquired.
 
-Each cycle refreshes the bounded inventory, issues one broadcast Convert T,
-waits for the slowest physical DS18B20, then reads each required ROM once.
-Aliases share the raw result; each object applies its own calibration/valid
+When one or more sensors are due, the bus refreshes the bounded inventory and,
+if a due sensor is ready, issues one broadcast Convert T. Every physical sensor
+on the bus converts, even if it is not due. The bus waits for the slowest
+physical DS18B20, then reads the due sensors' ROMs once each. With raw bus
+diagnostics enabled (the default), it also reads all tracked ROMs for logging.
+Due aliases share the raw result; each applies its own calibration/valid
 interval and sends its own callbacks. Reads finish before callbacks begin.
 Individual callbacks are dispatched sequentially.
 
@@ -125,15 +129,19 @@ Individual callbacks are dispatched sequentially.
 | 11 bits | 375 ms | 377 ms |
 | 12 bits / unknown | 750 ms | 752 ms |
 
-The sample interval is in whole seconds (default 1). Zero requests continuous
-acquisition, limited by conversion duration. Conversion time is included in the
-sample period; it is not added to it. Values above 4294967 seconds are clamped
-with a warning to prevent overflow when converted to the millis clock.
+Each sensor's constructor sets its sample interval in whole seconds (default 1).
+Zero requests continuous acquisition, limited by conversion duration and other
+bus work. Intervals are measured between that sensor's attempts; conversion time
+is included, not added. A sensor becoming due during an active conversion waits
+for a subsequent conversion. Exact timing depends on calls to Update and bus
+work. Values above 4294967 seconds are clamped with a warning when the sensor is
+initialized to prevent overflow when converted to the millis clock. The interval is
+fixed for the lifetime of the sensor object.
 Conversion waits, Update timestamps and IsUsable maximum ages remain in milliseconds.
 
 The conversion clock starts after command transmission; completion also uses
 actual millis(). Request intervals use unsigned elapsed-time arithmetic with the
-supplied millis timestamp, including rollover. Failed attempts are throttled.
+supplied millis timestamp, including rollover. Failed attempts are throttled per sensor.
 Call regularly; a pause spanning a complete clock wrap cannot be distinguished.
 
 There are no bus transactions while conversion is pending. Discovery,
@@ -266,14 +274,26 @@ Each example keeps two commented alternatives: a fake kAddress immediately after
 the pin definition block, and a sensor constructor using it. Replace the ROM and
 replace the active sensor declaration before enabling the addressed alternative.
 
-Version 3.0 changes the manager's sample interval to **whole seconds**.
+The sensor constructor now owns the sample interval. Move the fourth bus
+argument to the sixth argument of each sensor that used that bus:
+
+```cpp
+// Previously: TemperatureDS18B20Bus bus(pin, logger, "bus", 5);
+TemperatureDS18B20Bus bus(pin, logger, "bus");
+TemperatureDS18B20 sensor(bus, address, nullptr, "sensor", 0, 5);
+```
+
+This is a source-breaking constructor change. A sensor with no explicit
+interval defaults to one second.
+
+Version 3.0 changed the sample interval to **whole seconds**.
 When migrating from 2.x, divide previous millisecond values by 1000: a value of
 1000 becomes 1, and 5000 becomes 5. Zero still selects the fastest acquisition
 allowed by conversion and loop timing; fractional seconds are not supported.
 
 For migration from 1.x, replace each pin-based sensor constructor with one shared
-bus and pass that manager to every sensor on its pin. Move the sample interval
-to the manager; resolution stays with each sensor. TemperatureBase consumer
+bus and pass that manager to every sensor on its pin. Set the sample interval
+and resolution on each sensor. TemperatureBase consumer
 interfaces and the SerialLogger example remain available.
 
 See [host tests](tests/README.md), [validation](tests/VALIDATION.md), and

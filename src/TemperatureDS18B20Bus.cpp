@@ -6,7 +6,6 @@
 #include <string.h>
 
 namespace {
-constexpr uint32_t kMaxSampleIntervalS = UINT32_MAX / 1000UL;
 class BusyGuard {
  public:
   explicit BusyGuard(bool& busy) : busy_(busy) { busy_ = true; }
@@ -21,17 +20,14 @@ constexpr size_t TemperatureDS18B20Bus::kAddressTextSize;
 TemperatureDS18B20Bus* TemperatureDS18B20Bus::instances_ = nullptr;
 
 TemperatureDS18B20Bus::TemperatureDS18B20Bus(
-    uint8_t pin, ILogger* logger, const char* name, uint32_t sample_interval_s)
+    uint8_t pin, ILogger* logger, const char* name)
     : pin_(pin), logger_(logger), name_(name),
-      sample_interval_s_(sample_interval_s > kMaxSampleIntervalS ?
-                         kMaxSampleIntervalS : sample_interval_s),
-      sample_interval_clamped_(sample_interval_s > kMaxSampleIntervalS),
       wire_(pin), driver_(&wire_),
       sensors_(nullptr), next_instance_(instances_), devices_{},
       device_count_(0), tracked_count_(0), conversion_wait_ms_(0),
-      last_request_ms_(0), conversion_started_ms_(0), last_update_ms_(0),
+      conversion_started_ms_(0), last_update_ms_(0),
       last_fault_(Fault::None), initialized_(false),
-      conversion_pending_(false), request_started_(false),
+      conversion_pending_(false),
       has_update_time_(false), busy_(false), diagnostics_(true),
       inventory_dirty_(true), topology_changed_(false) {
   instances_ = this;
@@ -365,12 +361,9 @@ bool TemperatureDS18B20Bus::Initialize(TemperatureDS18B20* target) {
   BusyGuard guard(busy_);
   const bool initialize_all = !initialized_ || !target;
   if (initialize_all) {
-    request_started_ = false;
     has_update_time_ = false;
     conversion_wait_ms_ = 0;
     last_fault_ = Fault::None;
-    if (sample_interval_clamped_)
-      Log(LogLevel::Warning, "Sample interval exceeds 4294967 seconds; clamped to the millis clock range");
   }
   for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_)
     if (initialize_all || sensor == target) sensor->ResetBinding();
@@ -464,12 +457,23 @@ void TemperatureDS18B20Bus::Update(uint32_t now_ms) {
     CompleteConversion();
     return;
   }
-  if (request_started_ &&
-      static_cast<uint32_t>(now_ms - last_request_ms_) <
-          sample_interval_s_ * 1000UL) return;
-  request_started_ = true;
-  last_request_ms_ = now_ms;
+  bool any_due = false;
+  for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_) {
+    sensor->due_ = sensor->started_ &&
+        (!sensor->request_started_ ||
+         static_cast<uint32_t>(now_ms - sensor->last_request_ms_) >=
+             sensor->sample_interval_s_ * 1000UL);
+    if (!sensor->due_) continue;
+    sensor->request_started_ = true;
+    sensor->last_request_ms_ = now_ms;
+    any_due = true;
+  }
+  if (!any_due) return;
   if (!Prepare()) return;
+  bool any_ready_due = false;
+  for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_)
+    if (sensor->due_ && sensor->ready_) any_ready_due = true;
+  if (!any_ready_due) return;
   if (!wire_.reset()) {
     Fail(Fault::BusReset, "No presence pulse before conversion");
     return;
@@ -479,6 +483,6 @@ void TemperatureDS18B20Bus::Update(uint32_t now_ms) {
   conversion_started_ms_ = millis();
   conversion_pending_ = true;
   for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_)
-    sensor->cycle_member_ = sensor->started_ && sensor->ready_;
+    sensor->cycle_member_ = sensor->due_ && sensor->ready_;
   Log(LogLevel::Debug, "Shared broadcast conversion started");
 }

@@ -11,11 +11,14 @@ class TemperatureDS18B20 final : public TemperatureBase {
   // Address is copied. Null selects the lowest readable valid DS18B20 ROM.
   // Null logger inherits the bus logger. Name/calibration tables are borrowed.
   // Resolution: 0 preserves hardware; 9..12 requests volatile configuration.
+  // Sampling interval is in whole seconds: default 1; zero is continuous.
+  // Values above 4294967 seconds are clamped with a warning at Begin.
   explicit TemperatureDS18B20(TemperatureDS18B20Bus& bus,
                              const uint8_t* address = nullptr,
                              ILogger* logger = nullptr,
                              const char* name = nullptr,
-                             uint8_t resolution_bits = 0);
+                             uint8_t resolution_bits = 0,
+                             uint32_t sample_interval_s = 1);
   ~TemperatureDS18B20() override;
 
   // Initializes this sensor, or all registered sensors on first bus use.
@@ -50,6 +53,9 @@ class TemperatureDS18B20 final : public TemperatureBase {
   TemperatureDS18B20* next_;
   const bool has_configured_address_;
   const uint8_t resolution_bits_;
+  const uint32_t sample_interval_s_;
+  const bool sample_interval_clamped_;
+  uint32_t last_request_ms_;
   uint8_t configured_address_[8];
   uint8_t selected_address_[8];
   uint8_t effective_resolution_;
@@ -58,6 +64,8 @@ class TemperatureDS18B20 final : public TemperatureBase {
   bool started_;
   bool has_selected_address_;
   bool ready_;
+  bool request_started_;
+  bool due_;
   bool cycle_member_;
 };
 
