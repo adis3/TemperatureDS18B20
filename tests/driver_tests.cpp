@@ -571,7 +571,7 @@ bool powerCapacityAndConfigurationErrors() {
     physical.devices[1].parasite = true;
     Logger logger;
     TemperatureDS18B20Bus bus(2, &logger);
-    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 4);
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 4, 1);
     CHECK(!bus.Begin() && !sensor.GetAddress());
     CHECK(physical.commands == 0);
     physical.devices[1].parasite = false;
@@ -588,7 +588,7 @@ bool powerCapacityAndConfigurationErrors() {
     physical.devices = {device(1, 12)};
     physical.resolution_ok = false;
     TemperatureDS18B20Bus bus(2);
-    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 9);
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 9, 1);
     CHECK(!bus.Begin() && !sensor.IsReady());
     physical.resolution_ok = true;
     physical.resolution_write_noop = true;
@@ -743,6 +743,42 @@ bool independentSensorIntervals() {
   return true;
 }
 
+bool applicationIntervalsAndCallbacks() {
+  reset();
+  auto& physical = mock::at(2);
+  physical.devices = {device(1, 9, 21.38f), device(2, 9, 20.88f)};
+  const auto air_address = physical.devices[0].rom;
+  const auto water_address = physical.devices[1].rom;
+  TemperatureDS18B20Bus bus(2);
+  bus.SetBusDiagnostics(false);
+  constexpr uint32_t air_interval_s = 5;
+  constexpr uint32_t water_interval_s = 15;
+  TemperatureDS18B20 air(bus, air_address.data(), nullptr, "Air", air_interval_s);
+  TemperatureDS18B20 water(bus, water_address.data(), nullptr, "Water", water_interval_s);
+  unsigned air_calls = 0, second_air_calls = 0, water_calls = 0;
+  CHECK(air.OnUpdate(countCallback, &air_calls));
+  CHECK(air.OnUpdate(countCallback, &second_air_calls));
+  CHECK(water.OnUpdate(countCallback, &water_calls));
+  CHECK(bus.Begin());
+  update(bus, 0);
+  finish(bus);
+  CHECK(air_calls == 1 && second_air_calls == 1 && water_calls == 1);
+  update(bus, 4999);
+  CHECK(physical.commands == 1);
+  update(bus, 5000);
+  finish(bus);
+  CHECK(air_calls == 2 && second_air_calls == 2 && water_calls == 1);
+  update(bus, 10000);
+  finish(bus);
+  CHECK(air_calls == 3 && second_air_calls == 3 && water_calls == 1);
+  update(bus, 14999);
+  CHECK(physical.commands == 3);
+  update(bus, 15000);
+  finish(bus);
+  CHECK(air_calls == 4 && second_air_calls == 4 && water_calls == 2);
+  return true;
+}
+
 bool continuousAndSlowSensor() {
   reset();
   auto& physical = mock::at(2);
@@ -750,8 +786,8 @@ bool continuousAndSlowSensor() {
   const auto a = physical.devices[0].rom, b = physical.devices[1].rom;
   TemperatureDS18B20Bus bus(2);
   bus.SetBusDiagnostics(false);
-  TemperatureDS18B20 fast(bus, a.data(), nullptr, nullptr, 0, 0);
-  TemperatureDS18B20 slow(bus, b.data(), nullptr, nullptr, 0, 3);
+  TemperatureDS18B20 fast(bus, a.data(), nullptr, nullptr, 0);
+  TemperatureDS18B20 slow(bus, b.data(), nullptr, nullptr, 3);
   unsigned fast_calls = 0, slow_calls = 0;
   CHECK(fast.OnUpdate(countCallback, &fast_calls));
   CHECK(slow.OnUpdate(countCallback, &slow_calls));
@@ -831,7 +867,7 @@ bool secondsSamplingInterval() {
     auto& physical = mock::at(2);
     physical.devices = {device(1)};
     TemperatureDS18B20Bus bus(2);
-    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 0, 2);  // Whole seconds.
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 2);  // Whole seconds.
     CHECK(bus.Begin());
     update(bus, 0);
     finish(bus);  // Conversion time is included in the two-second period.
@@ -853,7 +889,7 @@ bool secondsSamplingInterval() {
     Logger logger;
     // Without a clamp, converting this seconds value to ms would overflow.
     TemperatureDS18B20Bus bus(2, &logger);
-    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 0, UINT32_MAX);
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, UINT32_MAX);
     CHECK(bus.Begin());
     CHECK(logger.count(LogLevel::Warning, "Sample interval") == 1);
     update(bus, 0);
@@ -896,6 +932,7 @@ int main() {
     {"shared raw cache, independent calibration and resolution", aliasCalibrationAndResolution},
     {"four resolution wait boundaries", resolutionBoundaries},
     {"independent sensor intervals and aliases", independentSensorIntervals},
+    {"application intervals and every registered callback", applicationIntervalsAndCallbacks},
     {"continuous and slower sensor intervals", continuousAndSlowSensor},
     {"sensor becoming due during another conversion", dueDuringConversion},
     {"independent retries after a missing sensor returns", independentRetries},
