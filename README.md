@@ -31,7 +31,7 @@ Smaller AVR boards and ESP8266 have not been validated.
 ```cpp
 #include <TemperatureDS18B20.h>
 
-// Pin and optional logger/name:
+// Pin and optional logger/name (default first-reading timeout: 5 seconds):
 TemperatureDS18B20Bus bus(4, nullptr, "Heating bus");
 
 // Automatic: selects the lowest readable valid DS18B20 ROM on this bus:
@@ -63,7 +63,8 @@ remain alive. A null sensor logger inherits the manager's logger.
 
 ```cpp
 TemperatureDS18B20Bus(uint8_t pin, ILogger* logger = nullptr,
-                    const char* name = nullptr);
+                    const char* name = nullptr,
+                    uint32_t first_reading_timeout_s = 5);
 
 TemperatureDS18B20(TemperatureDS18B20Bus& bus,
                   const uint8_t* address = nullptr,
@@ -116,6 +117,26 @@ initialization errors. The complete examples check those return values.
 - Begin does not publish fresh data. Base configuration, callbacks and historical
   readings persist. Following successful reinitialization, wait for a fresh
   callback/timestamp before treating old data as newly acquired.
+
+The bus's first-reading timeout defaults to **5 seconds**. Pass a different value
+in whole seconds as the fourth bus constructor argument, or 0 to disable it:
+
+```cpp
+TemperatureDS18B20Bus bus(4, nullptr, "Heating bus", 10); // 10 seconds
+```
+
+The same duration applies independently to each sensor initialized by Begin,
+starting when its initialization begins. If no fresh reading has been accepted
+by the deadline, Update reports Timeout for a sensor whose status is NoData (or
+Ok from an earlier initialization); a more specific error is not overwritten.
+The last accepted reading, if any, remains historical. A later accepted reading
+restores Ok. This is a first-reading deadline, not an ongoing freshness timeout;
+use IsUsable for the age of an accepted reading. Reinitializing a sensor starts
+its deadline again. Timeout checks occur during Update and cannot interrupt
+synchronous discovery, logging, reads or callbacks. Select a deadline that allows
+for this work, the bus's slowest conversion, and the application's Update rate.
+Timeouts above 4,294,967 seconds are clamped to that maximum, with a warning
+when a logger is available, to fit the millisecond clock range.
 
 When one or more sensors are due, the bus refreshes the bounded inventory and,
 if a due sensor is ready, issues one broadcast Convert T. Every physical sensor
@@ -287,10 +308,13 @@ The sensor constructor owns the sample interval. Move the fourth bus
 argument to the sixth argument of each sensor that used that bus:
 
 ```cpp
-// Previously: TemperatureDS18B20Bus bus(pin, logger, "bus", 5);
+// Previously: TemperatureDS18B20Bus bus(pin, logger, "bus", 5); // sample interval
 TemperatureDS18B20Bus bus(pin, logger, "bus");
 TemperatureDS18B20 sensor(bus, address, nullptr, "sensor", 0, 5);
 ```
+
+The fourth bus argument now sets the first-reading timeout in seconds;
+it is not a sample interval.
 
 This is a source-breaking constructor change. A sensor with no explicit
 interval defaults to one second.

@@ -48,7 +48,7 @@ class TemperatureDS18B20 final : public TemperatureBase {
     None, InvalidAddress, MissingSelected, Resolution, ReadFailed,
     InvalidTemperature, ValidationRejected, BusFault, DetachedBus
   };
-  void ResetBinding();
+  void ResetBinding(uint32_t started_at_ms);
   uint8_t RequestedResolution() const;
   bool AcceptTemperature(float temperature, uint32_t sampled_at_ms);
   void Fail(Status status, Fault fault, const char* reason);
@@ -60,6 +60,7 @@ class TemperatureDS18B20 final : public TemperatureBase {
   const uint32_t sample_interval_s_;
   const bool sample_interval_clamped_;
   uint32_t last_request_ms_;
+  uint32_t started_at_ms_;
   uint8_t configured_address_[8];
   uint8_t selected_address_[8];
   uint8_t effective_resolution_;
@@ -71,6 +72,7 @@ class TemperatureDS18B20 final : public TemperatureBase {
   bool request_started_;
   bool due_;
   bool cycle_member_;
+  bool fresh_reading_;
 };
 
 #endif  // TEMPERATURE_DS18B20_H

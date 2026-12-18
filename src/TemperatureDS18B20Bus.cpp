@@ -6,6 +6,8 @@
 #include <string.h>
 
 namespace {
+constexpr uint32_t kMaxFirstReadingTimeoutS = UINT32_MAX / 1000UL;
+
 class BusyGuard {
  public:
   explicit BusyGuard(bool& busy) : busy_(busy) { busy_ = true; }
@@ -20,8 +22,10 @@ constexpr size_t TemperatureDS18B20Bus::kAddressTextSize;
 TemperatureDS18B20Bus* TemperatureDS18B20Bus::instances_ = nullptr;
 
 TemperatureDS18B20Bus::TemperatureDS18B20Bus(
-    uint8_t pin, ILogger* logger, const char* name)
+    uint8_t pin, ILogger* logger, const char* name, uint32_t first_reading_timeout_s)
     : pin_(pin), logger_(logger), name_(name),
+      first_reading_timeout_s_(first_reading_timeout_s > kMaxFirstReadingTimeoutS ?
+                               kMaxFirstReadingTimeoutS : first_reading_timeout_s),
       wire_(pin), driver_(&wire_),
       sensors_(nullptr), next_instance_(instances_), devices_{},
       device_count_(0), tracked_count_(0), conversion_wait_ms_(0),
@@ -31,6 +35,8 @@ TemperatureDS18B20Bus::TemperatureDS18B20Bus(
       has_update_time_(false), busy_(false), diagnostics_(true),
       inventory_dirty_(true), topology_changed_(false) {
   instances_ = this;
+  if (first_reading_timeout_s > kMaxFirstReadingTimeoutS)
+    Log(LogLevel::Warning, "First-reading timeout exceeds 4294967 seconds; clamped to the millis clock range");
 }
 
 TemperatureDS18B20Bus::~TemperatureDS18B20Bus() {
@@ -359,6 +365,7 @@ bool TemperatureDS18B20Bus::Prepare() {
 bool TemperatureDS18B20Bus::Initialize(TemperatureDS18B20* target) {
   if (busy_ || conversion_pending_) return false;
   BusyGuard guard(busy_);
+  const uint32_t started_at_ms = millis();
   const bool initialize_all = !initialized_ || !target;
   if (initialize_all) {
     has_update_time_ = false;
@@ -366,7 +373,7 @@ bool TemperatureDS18B20Bus::Initialize(TemperatureDS18B20* target) {
     last_fault_ = Fault::None;
   }
   for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_)
-    if (initialize_all || sensor == target) sensor->ResetBinding();
+    if (initialize_all || sensor == target) sensor->ResetBinding(started_at_ms);
   inventory_dirty_ = true;
   if (!HasUniquePin()) {
     Fail(Fault::DuplicatePin, "More than one bus manager uses this data pin");
@@ -387,6 +394,20 @@ bool TemperatureDS18B20Bus::Begin() { return Initialize(nullptr); }
 
 bool TemperatureDS18B20Bus::BeginSensor(TemperatureDS18B20& sensor) {
   return Initialize(&sensor);
+}
+
+void TemperatureDS18B20Bus::CheckFirstReadingTimeouts() {
+  if (!first_reading_timeout_s_) return;
+  for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_) {
+    if (!sensor->started_ || sensor->fresh_reading_ ||
+        static_cast<uint32_t>(millis() - sensor->started_at_ms_) <
+            first_reading_timeout_s_ * 1000UL)
+      continue;
+    const TemperatureBase::Status status = sensor->GetState().status;
+    // Ok may refer to a historical reading retained across Begin().
+    if (status == TemperatureBase::Status::NoData || status == TemperatureBase::Status::Ok)
+      sensor->ReportError(TemperatureBase::Status::Timeout);
+  }
 }
 
 void TemperatureDS18B20Bus::CompleteConversion() {
@@ -429,9 +450,12 @@ void TemperatureDS18B20Bus::CompleteConversion() {
       }
     }
   }
+  CheckFirstReadingTimeouts();
   const uint32_t sampled_at = millis();
   for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_) {
     if (!sensor->cycle_member_) continue;
+    // Earlier sensor callbacks can take long enough to cross another deadline.
+    CheckFirstReadingTimeouts();
     sensor->cycle_member_ = false;
     const int index = FindDevice(sensor->selected_address_);
     if (index >= 0 && devices_[index].read)
@@ -451,6 +475,7 @@ void TemperatureDS18B20Bus::Update(uint32_t now_ms) {
   BusyGuard guard(busy_);
   has_update_time_ = true;
   last_update_ms_ = now_ms;
+  CheckFirstReadingTimeouts();
   if (conversion_pending_) {
     if (static_cast<uint32_t>(millis() - conversion_started_ms_) < conversion_wait_ms_) return;
     conversion_pending_ = false;
@@ -469,7 +494,9 @@ void TemperatureDS18B20Bus::Update(uint32_t now_ms) {
     any_due = true;
   }
   if (!any_due) return;
-  if (!Prepare()) return;
+  const bool prepared = Prepare();
+  CheckFirstReadingTimeouts();
+  if (!prepared) return;
   bool any_ready_due = false;
   for (TemperatureDS18B20* sensor = sensors_; sensor; sensor = sensor->next_)
     if (sensor->due_ && sensor->ready_) any_ready_due = true;

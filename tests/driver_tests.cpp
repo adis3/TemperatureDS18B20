@@ -919,6 +919,159 @@ bool secondsSamplingInterval() {
   return true;
 }
 
+void recordStatus(const TemperatureBase&, const TemperatureBase::State& state, void* opaque) {
+  static_cast<std::vector<Status>*>(opaque)->push_back(state.status);
+}
+
+void slowReadingCallback(const TemperatureBase&, const TemperatureBase::State& state, void*) {
+  if (state.status == Status::Ok) mock::now += 50;
+}
+
+bool firstReadingTimeout() {
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 9)};
+    TemperatureDS18B20Bus bus(2);  // Default is 5 seconds.
+    TemperatureDS18B20 sensor(bus, nullptr, nullptr, nullptr, 30);
+    std::vector<Status> statuses;
+    CHECK(sensor.OnUpdate(recordStatus, &statuses));
+    CHECK(bus.Begin());
+    update(bus, 4999);
+    CHECK(sensor.GetState().status == Status::NoData);
+    update(bus, 5000);
+    CHECK(sensor.GetState().status == Status::Timeout);
+    CHECK(!sensor.GetState().hasReading && statuses.size() == 1);
+    finish(bus);
+    CHECK(sensor.GetState().status == Status::Ok && sensor.GetState().hasReading);
+    CHECK(statuses.size() == 2 && statuses[0] == Status::Timeout && statuses[1] == Status::Ok);
+    update(bus, 10000);
+    CHECK(sensor.GetState().status == Status::Ok);  // Not an ongoing freshness timeout.
+  }
+  reset();
+  {
+    mock::at(2).devices = {device(1, 12)};
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 0);
+    TemperatureDS18B20 sensor(bus);
+    CHECK(bus.Begin());
+    update(bus, 10000);
+    CHECK(sensor.GetState().status == Status::NoData);
+    finish(bus);
+    CHECK(sensor.GetState().status == Status::Ok);
+  }
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 9), device(2, 9)};
+    auto address1 = physical.devices[0].rom;
+    auto address2 = physical.devices[1].rom;
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 1);
+    TemperatureDS18B20 first(bus, address1.data()), second(bus, address2.data());
+    CHECK(bus.Begin());
+    update(bus, 0);
+    finish(bus);
+    CHECK(first.GetState().status == Status::Ok && second.GetState().status == Status::Ok);
+    mock::now = 200;
+    CHECK(first.Begin()); // Reinitializes only first and retains its previous value.
+    CHECK(first.GetState().hasReading);
+    update(bus, 1199);
+    CHECK(first.GetState().status == Status::Ok);
+    update(bus, 1200);
+    CHECK(first.GetState().status == Status::Timeout);
+    CHECK(first.GetState().hasReading && second.GetState().status == Status::Ok);
+    finish(bus);
+    CHECK(first.GetState().status == Status::Ok);
+  }
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 12)};
+    const auto missing = device(2).rom;
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 1);
+    TemperatureDS18B20 healthy(bus), absent(bus, missing.data());
+    CHECK(bus.Begin());
+    CHECK(absent.GetState().status == Status::HardwareError);
+    update(bus, 500);
+    update(bus, 1000);  // Timeout while a conversion is pending.
+    CHECK(healthy.GetState().status == Status::Timeout);
+    CHECK(absent.GetState().status == Status::HardwareError);
+    finish(bus);
+    CHECK(healthy.GetState().status == Status::Ok);
+  }
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 9)};
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 1);
+    TemperatureDS18B20 sensor(bus);
+    mock::now = UINT32_MAX - 500;
+    CHECK(bus.Begin());
+    update(bus, 498);
+    CHECK(sensor.GetState().status == Status::NoData);
+    update(bus, 499);
+    CHECK(sensor.GetState().status == Status::Timeout);
+  }
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 9)};
+    physical.cost = 200;
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 1);
+    TemperatureDS18B20 sensor(bus);
+    CHECK(bus.Begin());
+    CHECK(mock::now >= 1000 && sensor.GetState().status == Status::NoData);
+    bus.Update(mock::now);
+    CHECK(sensor.GetState().status == Status::Timeout); // Begin time counts.
+  }
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 9)};
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 1);
+    TemperatureDS18B20 sensor(bus);
+    std::vector<Status> statuses;
+    CHECK(sensor.OnUpdate(recordStatus, &statuses));
+    CHECK(bus.Begin());
+    update(bus, 900);
+    physical.cost = 40; // Reading crosses the first-reading deadline.
+    finish(bus);
+    CHECK(statuses.size() == 2 && statuses[0] == Status::Timeout && statuses[1] == Status::Ok);
+  }
+  reset();
+  {
+    auto& physical = mock::at(2);
+    physical.devices = {device(1, 9), device(2, 9)};
+    const auto first_address = physical.devices[0].rom;
+    const auto second_address = physical.devices[1].rom;
+    TemperatureDS18B20Bus bus(2, nullptr, nullptr, 1);
+    TemperatureDS18B20 later(bus, first_address.data());
+    TemperatureDS18B20 earlier(bus, second_address.data());
+    std::vector<Status> statuses;
+    CHECK(later.OnUpdate(recordStatus, &statuses));
+    CHECK(earlier.OnUpdate(slowReadingCallback));
+    CHECK(bus.Begin());
+    update(bus, 900);
+    finish(bus);
+    CHECK(statuses.size() == 2 && statuses[0] == Status::Timeout && statuses[1] == Status::Ok);
+  }
+  reset();
+  {
+    mock::at(2).devices = {device(1, 9)};
+    Logger logger;
+    TemperatureDS18B20Bus bus(2, &logger, nullptr, UINT32_MAX);
+    TemperatureDS18B20 sensor(bus);
+    CHECK(logger.has(LogLevel::Warning,
+        "First-reading timeout exceeds 4294967 seconds; clamped to the millis clock range"));
+    CHECK(bus.Begin());
+    const uint32_t maximum_ms = (UINT32_MAX / 1000UL) * 1000UL;
+    update(bus, maximum_ms - 1);
+    CHECK(sensor.GetState().status == Status::NoData);
+    update(bus, maximum_ms);
+    CHECK(sensor.GetState().status == Status::Timeout);
+  }
+  return true;
+}
+
 int main() {
   const struct { const char* name; bool (*run)(); } tests[] = {
     {"pasteable eight-byte ROM logs at every severity", pasteableRomLogs},
@@ -937,6 +1090,7 @@ int main() {
     {"sensor becoming due during another conversion", dueDuringConversion},
     {"independent retries after a missing sensor returns", independentRetries},
     {"whole-second sampling and overflow clamp", secondsSamplingInterval},
+    {"first reading timeout, recovery and reinitialization", firstReadingTimeout},
     {"post-command clock and rollover", preparationClockAndRollover},
     {"independent buses and duplicate-pin detection", independentBusesAndDuplicatePin},
     {"per-sensor read failure, recovery and presence", readFailureRecoveryAndPresence},
@@ -949,6 +1103,7 @@ int main() {
     if (!test.run()) return 1;
     std::printf("PASS: %s\n", test.name);
   }
-  std::printf("All 22 test groups passed (real TemperatureBase, mocked physical buses).\n");
+  std::printf("All %u test groups passed (real TemperatureBase, mocked physical buses).\n",
+              static_cast<unsigned>(sizeof(tests) / sizeof(tests[0])));
   return 0;
 }

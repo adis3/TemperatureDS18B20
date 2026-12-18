@@ -22,10 +22,11 @@ TemperatureDS18B20::TemperatureDS18B20(
       sample_interval_s_(sample_interval_s > kMaxSampleIntervalS ?
                          kMaxSampleIntervalS : sample_interval_s),
       sample_interval_clamped_(sample_interval_s > kMaxSampleIntervalS),
-      last_request_ms_(0), configured_address_{},
+      last_request_ms_(0), started_at_ms_(0), configured_address_{},
       selected_address_{}, effective_resolution_(0), warned_resolution_(0),
       last_fault_(Fault::None), started_(false), has_selected_address_(false),
-      ready_(false), request_started_(false), due_(false), cycle_member_(false) {
+      ready_(false), request_started_(false), due_(false), cycle_member_(false),
+      fresh_reading_(false) {
   if (address) memcpy(configured_address_, address, 8);
   bus.Register(*this);
 }
@@ -34,8 +35,10 @@ TemperatureDS18B20::~TemperatureDS18B20() {
   if (bus_) bus_->Unregister(*this);
 }
 
-void TemperatureDS18B20::ResetBinding() {
+void TemperatureDS18B20::ResetBinding(uint32_t started_at_ms) {
   started_ = true;
+  started_at_ms_ = started_at_ms;
+  fresh_reading_ = false;
   has_selected_address_ = false;
   ready_ = false;
   request_started_ = false;
@@ -121,6 +124,7 @@ bool TemperatureDS18B20::AcceptTemperature(float temperature, uint32_t sampled_a
   } else {
     const Status previous = GetState().status;
     if (PublishTemperature(temperature, sampled_at_ms)) {
+      fresh_reading_ = true;
       if (previous != Status::Ok && previous != Status::NoData)
         Log(LogLevel::Info, "DS18B20 recovered; fresh reading accepted");
       last_fault_ = Fault::None;

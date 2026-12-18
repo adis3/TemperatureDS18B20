@@ -20,7 +20,7 @@ g++ -std=c++11 -Wall -Wextra -Werror -Itests/mocks -Isrc \
 ./build/host/driver_tests
 ```
 
-Twenty-three groups cover two explicit-address objects without peer warnings,
+The groups cover two explicit-address objects without peer warnings,
 automatic selection and copied ROM/family/CRC validation, empty-bus and partial
 failure recovery, fixed identity and targeted Begin, sorted topology changes,
 the pending conversion inventory snapshot, shared read caching and independent
@@ -39,6 +39,10 @@ preserved inventory warnings. Named-owner cases cover aliases without extra
 physical reads, missing/empty names, 50-byte names and explicit truncation of
 longer names without losing the reading suffix. Mock clock values and conversion
 waits remain milliseconds; constructor sampling intervals are whole seconds.
+First-reading timeout coverage includes the default and disabled settings,
+deadline boundaries and clock rollover, pending conversions, initialization and
+read overhead, error preservation, reinitialization, recovery, and the maximum
+whole-second timeout and overflow clamp.
 
 Physical sensor reads, electrical timings and the complete behavior of real
 OneWire/DallasTemperature are not simulated. Arduino builds use the installed

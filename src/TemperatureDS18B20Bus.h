@@ -14,8 +14,11 @@ class TemperatureDS18B20Bus final {
  public:
   static constexpr uint8_t kMaxDevices = 16;
 
+  // First accepted reading deadline, measured from Begin in seconds.
+  // Zero disables the deadline; Update reports per-sensor timeouts.
   explicit TemperatureDS18B20Bus(uint8_t pin, ILogger* logger = nullptr,
-                                const char* name = nullptr);
+                                const char* name = nullptr,
+                                uint32_t first_reading_timeout_s = 5);
   ~TemperatureDS18B20Bus();
   TemperatureDS18B20Bus(const TemperatureDS18B20Bus&) = delete;
   TemperatureDS18B20Bus& operator=(const TemperatureDS18B20Bus&) = delete;
@@ -72,12 +75,14 @@ class TemperatureDS18B20Bus final {
   void ConfigureResolutions();
   void ReportInventory();
   void CompleteConversion();
+  void CheckFirstReadingTimeouts();
   void Fail(Fault fault, const char* reason);
   void Log(LogLevel level, const char* message) const;
 
   const uint8_t pin_;
   ILogger* logger_;
   const char* name_;
+  const uint32_t first_reading_timeout_s_;
   OneWire wire_;
   DallasTemperature driver_;
   TemperatureDS18B20* sensors_;
